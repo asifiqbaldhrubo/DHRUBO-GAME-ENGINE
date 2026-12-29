@@ -3,7 +3,9 @@ package com.dhrubo.force120.engine
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.view.Display
+import kotlin.math.roundToInt
 
 /** Refresh-rate lock and game boost. Every setting changed is saved first and put back on unlock. */
 object Rate {
@@ -45,12 +47,24 @@ object Rate {
         }
     }
 
-    /** Blocking. Returns true when the system setting was written through Shizuku. */
-    fun lock(c: Context, hz: Int): Boolean {
+    private fun now(c: Context) = display(c).refreshRate.roundToInt()
+
+    /** Gives the screen a moment to change, then says whether it is at [hz]. */
+    private fun reached(c: Context, hz: Int): Boolean {
+        repeat(6) {
+            if (Math.abs(now(c) - hz) <= 1) return true
+            Thread.sleep(150)
+        }
+        return false
+    }
+
+    /** Blocking. Returns the rate the screen is at afterwards, or 0 without Shizuku. */
+    fun lock(c: Context, hz: Int): Int {
         prefs(c).edit().putInt("locked", hz).commit()
-        if (!Shell.ready()) return false
-        put(c, "rate", "system", "peak_refresh_rate", "$hz.0")
+        if (!Shell.ready()) return 0
+        release()
         put(c, "rate", "system", "min_refresh_rate", "$hz.0")
+        put(c, "rate", "system", "peak_refresh_rate", "$hz.0")
         // Phone makers keep their own key too. Only touch one the phone already has.
         fun own(ns: String, key: String, value: String) {
             if (read(ns, key).matches(Regex("[0-9]+"))) put(c, "rate", ns, key, value)
@@ -59,16 +73,69 @@ object Rate {
         own("secure", "miui_refresh_rate", "$hz")
         own("system", "user_refresh_rate", "$hz")
         own("secure", "refresh_rate_mode", if (hz == 60) "0" else "2")
-        return read("system", "peak_refresh_rate").startsWith("$hz")
+        gameRate(c, hz)
+        if (!reached(c, hz)) force(c, hz)
+        return now(c)
+    }
+
+    /** For phones that ignore their settings: ask Android's display services directly. */
+    private fun force(c: Context, hz: Int) {
+        val target = mode(c, hz) ?: return
+        Shell.run("cmd display set-user-preferred-display-mode ${target.physicalWidth} ${target.physicalHeight} ${target.refreshRate}")
+        if (reached(c, hz)) return
+        // SurfaceFlinger numbers the modes its own way, so try the likely one first and check the screen.
+        val count = display(c).supportedModes.size
+        for (index in (listOf(target.modeId - 1) + (0 until count)).distinct()) {
+            Shell.run("service call SurfaceFlinger 1035 i32 $index")
+            if (reached(c, hz)) return
+        }
+        Shell.run("service call SurfaceFlinger 1035 i32 -1")
+    }
+
+    private fun release() {
+        Shell.run("service call SurfaceFlinger 1035 i32 -1")
+        Shell.run("cmd display clear-user-preferred-display-mode")
+    }
+
+    private const val CAP = "debug.graphics.game_default_frame_rate.disabled"
+
+    /** Lifts Android's 60 FPS default for games and asks each game to run at [hz]. */
+    private fun gameRate(c: Context, hz: Int) {
+        if (!prefs(c).contains("cap")) prefs(c).edit().putString("cap", Shell.run("getprop $CAP")).commit()
+        Shell.run("setprop $CAP true")
+        games(c).forEach { Shell.run("cmd game set --fps $hz $it") }
+    }
+
+    private fun resetGameRate(c: Context) {
+        val old = prefs(c).getString("cap", null) ?: return
+        Shell.run("setprop $CAP ${if (old == "true") "true" else "false"}")
+        games(c).forEach {
+            Shell.run("cmd game reset $it")
+            if (boosted(c)) Shell.run("cmd game mode performance $it")
+        }
+        prefs(c).edit().remove("cap").commit()
     }
 
     /** Blocking. False when settings still need Shizuku to be put back. */
     fun unlock(c: Context): Boolean {
         prefs(c).edit().putInt("locked", 0).commit()
-        val changed = prefs(c).all.keys.any { it.startsWith("rate|") }
+        val changed = prefs(c).all.keys.any { it == "cap" || it.startsWith("rate|") }
         if (!Shell.ready()) return !changed
+        release()
         restore(c, "rate")
+        resetGameRate(c)
         return true
+    }
+
+    /** Blocking. What this phone says about its screen, for fixing a lock that does not hold. */
+    fun report(c: Context): String = buildString {
+        appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        appendLine("Now ${now(c)} Hz, lock ${locked(c)}, Shizuku ${Shell.ready()}")
+        appendLine("Modes: " + display(c).supportedModes.joinToString { "${it.modeId}:${it.physicalWidth}@${it.refreshRate.roundToInt()}" })
+        for (ns in listOf("system", "global", "secure")) {
+            appendLine("[$ns]")
+            appendLine(Shell.run("settings list $ns | grep -i -E 'refresh|fps|frame_rate'"))
+        }
     }
 
     private fun games(c: Context) = c.packageManager.getInstalledApplications(0).filter {

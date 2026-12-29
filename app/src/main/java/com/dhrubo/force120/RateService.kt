@@ -31,7 +31,7 @@ class RateService : Service() {
         override fun run() {
             val view = hud ?: return
             val hz = Rate.display(this@RateService).refreshRate.roundToInt()
-            view.text = "${if (fps > 0) fps else "--"} FPS\n$hz Hz"
+            view.text = "${if (fps > 0) fps else "--"} FPS · $hz Hz"
             if (Shell.ready() && !sampling) {
                 sampling = true
                 Shell.BG.execute { try { fps = gameFps() } finally { sampling = false } }
@@ -95,14 +95,14 @@ class RateService : Service() {
             val d = resources.displayMetrics.density
             val view = TextView(this).apply {
                 setTextColor(0xFFFFFFFF.toInt())
-                textSize = 13f
+                textSize = 9f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+                setPadding((8 * d).toInt(), (3 * d).toInt(), (8 * d).toInt(), (3 * d).toInt())
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xB3384258.toInt(), 0xB3101420.toInt()),
-                ).apply { cornerRadius = 18 * d; setStroke(d.toInt().coerceAtLeast(1), 0x66FFFFFF) }
+                ).apply { cornerRadius = 10 * d; setStroke(d.toInt().coerceAtLeast(1), 0x66FFFFFF) }
             }
             val p = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0)
             p.x = (16 * d).toInt()

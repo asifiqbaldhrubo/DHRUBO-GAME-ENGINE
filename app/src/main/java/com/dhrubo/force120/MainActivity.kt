@@ -122,6 +122,22 @@ private fun Home(version: Int) {
         }
     }
 
+    fun turnOn(hz: Int) = work {
+        val got = Rate.lock(app, hz)
+        when {
+            got == 0 -> "Asked for $hz Hz. Connect Shizuku to force it."
+            Math.abs(got - hz) <= 1 -> "On at $hz Hz. Restart your game to apply it there."
+            else -> "Your phone stayed at $got Hz. Tap Copy phone report and send it to me."
+        }
+    }
+    fun turnOff() = work {
+        val restored = Rate.unlock(app)
+        if (Rate.boosted(app)) Rate.boost(app, false)
+        Rate.prefs(app).edit().putBoolean("hud", false).commit()
+        if (restored) "Off. Your old settings are back."
+        else "Connect Shizuku, then turn on and off once to restore settings."
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize()
@@ -142,7 +158,7 @@ private fun Home(version: Int) {
             Spacer(Modifier.height(32.dp))
             Text("$live", fontSize = 104.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (locked > 0) "Hz now · lock set to $locked Hz" else "Hz now · not locked",
+                if (locked > 0) "Hz now · ON at $locked Hz" else "Hz now · OFF",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(32.dp))
@@ -175,6 +191,14 @@ private fun Home(version: Int) {
                     if (!shizuku) TextButton(onClick = { say(connect(context)) }) { Text("Connect Shizuku") }
                 }
             }
+            TextButton(enabled = !busy, onClick = {
+                work {
+                    val text = Rate.report(app)
+                    app.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Force 120Hz", text))
+                    "Phone report copied"
+                }
+            }) { Text("Copy phone report") }
             TextButton(onClick = { checks++ }) { Text("Version ${BuildConfig.VERSION_NAME} · Check for update") }
         }
 
@@ -182,39 +206,33 @@ private fun Home(version: Int) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            LiquidSwitcher(rates.size, choice, { choice = it }, backdrop, Modifier.fillMaxWidth()) { i, selected ->
+            LiquidSwitcher(rates.size, choice, { i ->
+                // While on, picking a rate applies it at once.
+                if (!busy) {
+                    choice = i
+                    if (locked > 0 && locked != rates[i]) turnOn(rates[i])
+                }
+            }, backdrop, Modifier.fillMaxWidth()) { i, selected ->
                 Text(
                     "${rates[i]} Hz", fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            val hz = rates[choice]
-            val unlock = locked == hz
+            val on = locked > 0
             GlassButton(
                 backdrop,
                 onClick = {
                     if (busy) return@GlassButton
-                    if (!unlock && !overlay && !shizuku) askOverlay()
-                    else work {
-                        if (unlock) {
-                            if (Rate.unlock(app)) "Unlocked. Your old settings are back."
-                            else "Connect Shizuku, then lock and unlock once to restore settings."
-                        } else {
-                            val written = Rate.lock(app, hz)
-                            when {
-                                Rate.mode(app, hz) == null -> "Your screen does not list $hz Hz, so it may not hold."
-                                written -> "Locked to $hz Hz"
-                                else -> "Asked for $hz Hz. Watch the number to see if your phone follows."
-                            }
-                        }
-                    }
+                    if (on) turnOff()
+                    else if (!overlay && !shizuku) askOverlay()
+                    else turnOn(rates[choice])
                 },
                 modifier = Modifier.fillMaxWidth(),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(if (unlock) "Unlock $hz Hz" else "Lock $hz Hz", fontWeight = FontWeight.Bold)
+                    Text(if (on) "Turn off" else "Turn on ${rates[choice]} Hz", fontWeight = FontWeight.Bold)
                 }
             }
         }

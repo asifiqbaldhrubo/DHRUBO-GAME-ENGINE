@@ -18,7 +18,7 @@ adb shell am start -W -n $pkg/.MainActivity
 sleep 12
 adb exec-out screencap -p > shots/home.png
 tap "FPS overlay" || fail=1
-tap "Lock 120 Hz" || fail=1
+tap "Turn on 120 Hz" || fail=1
 adb exec-out screencap -p > shots/locked.png
 adb shell input keyevent HOME
 sleep 4
