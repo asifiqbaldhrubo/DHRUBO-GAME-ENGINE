@@ -1,6 +1,6 @@
 # FORCE 120HZ
 
-Turns on a lock that holds the screen to 120, 90 or 60 Hz, shows a floating FPS and refresh-rate pill, and has a game boost. Liquid-glass UI in Kotlin and Jetpack Compose.
+One button: 120 Hz screen lock, lifted Android game FPS limit, game boost and a small FPS overlay. Liquid-glass UI in Kotlin and Jetpack Compose.
 
 [Download APK](https://github.com/asifiqbaldhrubo/DHRUBO-GAME-ENGINE/releases/latest/download/Force120Hz.apk)
 

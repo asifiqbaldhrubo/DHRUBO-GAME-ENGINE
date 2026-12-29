@@ -103,7 +103,12 @@ object Rate {
     private fun gameRate(c: Context, hz: Int) {
         if (!prefs(c).contains("cap")) prefs(c).edit().putString("cap", Shell.run("getprop $CAP")).commit()
         Shell.run("setprop $CAP true")
-        games(c).forEach { Shell.run("cmd game set --fps $hz $it") }
+        games(c).forEach {
+            // Android keeps an FPS value per game mode, so set it for the mode the game will run in.
+            Shell.run("cmd game mode performance $it")
+            Shell.run("cmd game set --fps $hz $it")
+            Shell.run("cmd game set --mode performance --fps $hz $it")
+        }
     }
 
     private fun resetGameRate(c: Context) {
@@ -127,6 +132,20 @@ object Rate {
         return true
     }
 
+    /** Blocking. The one button: 120 Hz, game FPS limit lifted, boost and overlay. */
+    fun turnOn(c: Context): Int {
+        prefs(c).edit().putBoolean("hud", true).commit()
+        boost(c, true)
+        return lock(c, 120)
+    }
+
+    /** Blocking. False when settings still need Shizuku to be put back. */
+    fun turnOff(c: Context): Boolean {
+        if (boosted(c)) boost(c, false)
+        prefs(c).edit().putBoolean("hud", false).commit()
+        return unlock(c)
+    }
+
     /** Blocking. What this phone says about its screen, for fixing a lock that does not hold. */
     fun report(c: Context): String = buildString {
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
@@ -134,15 +153,23 @@ object Rate {
         appendLine("Modes: " + display(c).supportedModes.joinToString { "${it.modeId}:${it.physicalWidth}@${it.refreshRate.roundToInt()}" })
         for (ns in listOf("system", "global", "secure")) {
             appendLine("[$ns]")
-            appendLine(Shell.run("settings list $ns | grep -i -E 'refresh|fps|frame_rate'"))
+            appendLine(Shell.run("settings list $ns | grep -i -E 'refresh|fps|frame|game'"))
+        }
+        appendLine("Cap lifted: " + Shell.run("getprop $CAP"))
+        games(c).forEach {
+            appendLine("[$it]")
+            appendLine(Shell.run("cmd game list-modes $it"))
+            appendLine(Shell.run("cmd game list-configs $it"))
         }
     }
 
     private fun games(c: Context) = c.packageManager.getInstalledApplications(0).filter {
         @Suppress("DEPRECATION")
         val flagged = it.flags and ApplicationInfo.FLAG_IS_GAME != 0
-        it.category == ApplicationInfo.CATEGORY_GAME || flagged
+        it.category == ApplicationInfo.CATEGORY_GAME || flagged || it.packageName in FREE_FIRE
     }.map { it.packageName }
+
+    private val FREE_FIRE = listOf("com.dts.freefireth", "com.dts.freefiremax")
 
     /** Blocking. Returns the number of games set to performance mode. */
     fun boost(c: Context, on: Boolean): Int {

@@ -8,6 +8,13 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,7 +22,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -81,7 +87,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val rates = listOf(120, 90, 60)
+private val Lime = Color(0xFFB8FF5C)
+private val Cyan = Color(0xFF46E6FF)
+private val Ink = Color(0xFF05070D)
 
 @Composable
 private fun Home(version: Int) {
@@ -89,108 +97,104 @@ private fun Home(version: Int) {
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
     val backdrop = rememberGlassBackdrop()
-    val background = MaterialTheme.colorScheme.background
 
     var changed by remember { mutableIntStateOf(0) }
     val state = version + changed
-    val locked = remember(state) { Rate.locked(app) }
-    val hud = remember(state) { Rate.hud(app) }
-    val boost = remember(state) { Rate.boosted(app) }
+    val on = remember(state) { Rate.locked(app) == 120 }
     val shizuku = remember(state) { Shell.ready() }
-    val overlay = remember(state) { Settings.canDrawOverlays(app) }
-    var choice by remember { mutableIntStateOf(rates.indexOf(locked).coerceAtLeast(0)) }
     var busy by remember { mutableStateOf(false) }
     var live by remember { mutableIntStateOf(Rate.display(app).refreshRate.roundToInt()) }
     var checks by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) { live = Rate.display(app).refreshRate.roundToInt(); delay(500) }
     }
+    val accent by animateColorAsState(if (on) Lime else Cyan, label = "accent")
 
     fun say(text: String) = Toast.makeText(app, text, Toast.LENGTH_LONG).show()
-    fun askOverlay() {
-        say("Allow 'Display over other apps' for Force 120Hz")
-        context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${app.packageName}")))
-    }
-    fun work(block: () -> String?) {
+    fun work(block: () -> String) {
         busy = true
         scope.launch {
             val message = withContext(Dispatchers.IO) { block() }
             busy = false
             changed++
             RateService.sync(app)
-            message?.let(::say)
+            say(message)
         }
     }
-
-    fun turnOn(hz: Int) = work {
-        val got = Rate.lock(app, hz)
-        when {
-            got == 0 -> "Asked for $hz Hz. Connect Shizuku to force it."
-            Math.abs(got - hz) <= 1 -> "On at $hz Hz. Restart your game to apply it there."
-            else -> "Your phone stayed at $got Hz. Tap Copy phone report and send it to me."
+    fun press() {
+        if (busy) return
+        if (!on && !Settings.canDrawOverlays(app)) {
+            say("Allow 'Display over other apps', then press again")
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${app.packageName}")))
+        } else if (on) work {
+            if (Rate.turnOff(app)) "Off. Your old settings are back."
+            else "Connect Shizuku, then turn on and off once to restore settings."
+        } else work {
+            val got = Rate.turnOn(app)
+            when {
+                got == 0 -> "Partly on. Connect Shizuku to unlock game FPS."
+                Math.abs(got - 120) <= 1 -> "All on. Close your game fully and open it again."
+                else -> "Your screen stayed at $got Hz. Copy the phone report and send it."
+            }
         }
-    }
-    fun turnOff() = work {
-        val restored = Rate.unlock(app)
-        if (Rate.boosted(app)) Rate.boost(app, false)
-        Rate.prefs(app).edit().putBoolean("hud", false).commit()
-        if (restored) "Off. Your old settings are back."
-        else "Connect Shizuku, then turn on and off once to restore settings."
     }
 
     Box(Modifier.fillMaxSize()) {
+        // The light behind the glass.
+        Box(
+            Modifier.fillMaxSize().glassBackdrop(backdrop, Ink).drawBehind {
+                fun light(color: Color, x: Float, y: Float, r: Float) = drawCircle(
+                    Brush.radialGradient(listOf(color, Color.Transparent), Offset(size.width * x, size.height * y), size.width * r),
+                    size.width * r, Offset(size.width * x, size.height * y))
+                light(accent.copy(alpha = 0.34f), 0.5f, 0.3f, 0.85f)
+                light(Color(0x665B4BFF), 0f, 0.05f, 0.8f)
+                light(Color(0x4400C2A8), 1f, 0.8f, 0.9f)
+            }
+        )
         Column(
-            Modifier.fillMaxSize()
-                .glassBackdrop(backdrop, background)
-                .drawBehind {
-                    fun light(color: Color, x: Float, y: Float) = drawRect(
-                        Brush.radialGradient(listOf(color, Color.Transparent), Offset(size.width * x, size.height * y), size.width))
-                    light(Color(0x553D7BFF), 0.1f, 0.15f)
-                    light(Color(0x3326D9C7), 1f, 0.85f)
-                }
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(top = 24.dp, bottom = 220.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("FORCE 120HZ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Spacer(Modifier.height(32.dp))
-            Text("$live", fontSize = 104.sp, fontWeight = FontWeight.Bold)
-            Text(
-                if (locked > 0) "Hz now · ON at $locked Hz" else "Hz now · OFF",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("FORCE 120HZ", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 6.sp)
+            Spacer(Modifier.height(36.dp))
+            val glow by animateFloatAsState(if (on) 1f else 0.35f, label = "glow")
+            Box(
+                Modifier.size(264.dp).drawBehind {
+                    val stroke = 3.dp.toPx()
+                    drawCircle(Brush.sweepGradient(listOf(Cyan, Lime, Cyan)), size.minDimension / 2 - stroke, alpha = glow, style = Stroke(stroke))
+                }.padding(16.dp)
+                    .liquidGlass(backdrop, 116.dp, Color.White.copy(alpha = 0.06f))
+                    .clip(CircleShape)
+                    .clickable(enabled = !busy, role = Role.Button) { press() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$live", fontSize = 76.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Hz now", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                    else Text(if (on) "Turn off" else "Turn on", color = accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             Spacer(Modifier.height(32.dp))
             Panel {
-                Option("FPS overlay", if (shizuku) "Game FPS and refresh rate on top" else "Refresh rate on top. Game FPS needs Shizuku", hud, !busy) { on ->
-                    if (on && !overlay) askOverlay() else {
-                        Rate.prefs(app).edit().putBoolean("hud", on).commit()
-                        changed++
-                        RateService.sync(app)
-                    }
-                }
-                HorizontalDivider()
-                Option("Game boost", "Performance mode for games, clears background apps, faster animations", boost, !busy) { on ->
-                    if (!shizuku) say("Game boost needs Shizuku. Tap Connect Shizuku below.")
-                    else work {
-                        val n = Rate.boost(app, on)
-                        if (on) "Boost on. $n games set to performance mode." else "Boost off"
-                    }
-                }
+                Feature("120 Hz screen lock", if (!on) "Off" else if (shizuku) "On" else "Asked", on && shizuku)
+                Feature("Game FPS limit lifted", if (on && shizuku) "On" else "Off", on && shizuku)
+                Feature("Game boost", if (on && shizuku) "On" else "Off", on && shizuku)
+                Feature("FPS overlay", if (on) "On" else "Off", on)
             }
             Spacer(Modifier.height(12.dp))
-            Panel {
-                Column(Modifier.padding(16.dp)) {
-                    Text(if (shizuku) "Shizuku connected" else "For a stronger lock, connect Shizuku", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (shizuku) "The lock writes your phone's refresh-rate settings."
-                        else "Without it the app can only ask for a rate, and some phones ignore that.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!shizuku) TextButton(onClick = { say(connect(context)) }) { Text("Connect Shizuku") }
+            if (!shizuku) Panel {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    Text("Game FPS unlock needs Shizuku", fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = { say(connect(context)) }) { Text("Connect Shizuku", color = Cyan) }
                 }
             }
+            Text(
+                "A game can still set its own FPS limit. Pick the highest FPS in its graphics settings.",
+                Modifier.padding(vertical = 14.dp), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.55f),
+            )
             TextButton(enabled = !busy, onClick = {
                 work {
                     val text = Rate.report(app)
@@ -198,43 +202,8 @@ private fun Home(version: Int) {
                         .setPrimaryClip(android.content.ClipData.newPlainText("Force 120Hz", text))
                     "Phone report copied"
                 }
-            }) { Text("Copy phone report") }
-            TextButton(onClick = { checks++ }) { Text("Version ${BuildConfig.VERSION_NAME} · Check for update") }
-        }
-
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LiquidSwitcher(rates.size, choice, { i ->
-                // While on, picking a rate applies it at once.
-                if (!busy) {
-                    choice = i
-                    if (locked > 0 && locked != rates[i]) turnOn(rates[i])
-                }
-            }, backdrop, Modifier.fillMaxWidth()) { i, selected ->
-                Text(
-                    "${rates[i]} Hz", fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            val on = locked > 0
-            GlassButton(
-                backdrop,
-                onClick = {
-                    if (busy) return@GlassButton
-                    if (on) turnOff()
-                    else if (!overlay && !shizuku) askOverlay()
-                    else turnOn(rates[choice])
-                },
-                modifier = Modifier.fillMaxWidth(),
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(if (on) "Turn off" else "Turn on ${rates[choice]} Hz", fontWeight = FontWeight.Bold)
-                }
-            }
+            }) { Text("Copy phone report", color = Cyan) }
+            TextButton(onClick = { checks++ }) { Text("Version ${BuildConfig.VERSION_NAME} · Check for update", color = Cyan) }
         }
         UpdatePrompt(checks)
     }
@@ -242,26 +211,22 @@ private fun Home(version: Int) {
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
     Column(
         Modifier.fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), shape)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
+            .background(Color.White.copy(alpha = 0.06f), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.05f))), shape)
+            .padding(vertical = 6.dp),
         content = content,
     )
 }
 
 @Composable
-private fun Option(title: String, detail: String, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().toggleable(on, enabled, Role.Switch, onValueChange = change).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(on, null, enabled = enabled)
+private fun Feature(title: String, status: String, active: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(if (active) Lime else Color.White.copy(alpha = 0.25f), CircleShape))
+        Text(title, Modifier.weight(1f).padding(horizontal = 12.dp), fontWeight = FontWeight.Medium)
+        Text(status, color = if (active) Lime else Color.White.copy(alpha = 0.55f), fontWeight = FontWeight.SemiBold)
     }
 }
 
