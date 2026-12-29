@@ -1,0 +1,24 @@
+#!/bin/sh
+# Shares a video link and a photo link to the app and checks both reach the gallery.
+mkdir -p shots
+pkg=com.dhrubo.downloader
+adb install -g test.apk || exit 1
+adb logcat -c
+raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/downloader/test"
+share() { adb shell am start -W -n $pkg/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$1"; }
+adb shell am start -W -n $pkg/.MainActivity
+sleep 30
+adb exec-out screencap -p > shots/home.png
+fail=0
+share "$raw/photo.jpg"; sleep 15
+adb shell ls /sdcard/Pictures/Downloader | tee shots/photo.txt | grep -q . || fail=1
+share "$raw/clip.mp4"; sleep 40
+adb shell ls /sdcard/Movies/Downloader | tee shots/video.txt | grep -q . || fail=1
+adb exec-out screencap -p > shots/done.png
+# A real video site, for information only: sites often block test servers.
+share "https://www.youtube.com/watch?v=aqz-KE-bpKQ"; sleep 120
+adb exec-out screencap -p > shots/site.png
+adb logcat -d -s Downloader:* > shots/log.txt
+adb logcat -d -b crash > shots/crash.txt
+grep -q $pkg shots/crash.txt && fail=1
+exit $fail

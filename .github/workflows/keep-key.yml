@@ -6,10 +6,13 @@ on:
   workflow_dispatch:
 jobs:
   keep:
+    strategy:
+      matrix:
+        key: [force120-signing-key-v1, downloader-signing-key-v1]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/cache/restore@v4
         with:
           path: ~/signing
-          key: force120-signing-key-v1
+          key: ${{ matrix.key }}
           fail-on-cache-miss: true
