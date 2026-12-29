@@ -152,7 +152,7 @@ private fun Home(version: Int) {
             }
         )
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("FORCE 120HZ", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 6.sp)
