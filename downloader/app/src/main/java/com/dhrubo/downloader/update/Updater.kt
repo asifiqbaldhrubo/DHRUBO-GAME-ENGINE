@@ -20,7 +20,7 @@ data class Release(val version: String, val notes: String, val url: String)
 
 /** Finds newer releases on GitHub and hands them to Android's installer. */
 object Updater {
-    private const val LATEST = "https://api.github.com/repos/asifiqbaldhrubo/DHRUBO-GAME-ENGINE/releases?per_page=30"
+    private const val LATEST = "https://api.github.com/repos/asifiqbaldhrubo/DHRUBO-GAME-ENGINE/releases?per_page=100"
 
     private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
