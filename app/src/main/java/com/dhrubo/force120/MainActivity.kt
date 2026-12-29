@@ -61,7 +61,10 @@ class MainActivity : ComponentActivity() {
         Shizuku.addBinderDeadListener(died)
         Shizuku.addRequestPermissionResultListener(answered)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
-        setContent { MaterialGlassTheme(dark = true) { Home(version) } }
+        setContent {
+            // Surface gives plain text its light colour on the dark background.
+            MaterialGlassTheme(dark = true) { Surface(color = MaterialTheme.colorScheme.background) { Home(version) } }
+        }
     }
 
     override fun onResume() {
