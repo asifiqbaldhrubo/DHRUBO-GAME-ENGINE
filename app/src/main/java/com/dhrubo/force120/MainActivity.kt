@@ -182,8 +182,11 @@ private fun Home(version: Int) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            LiquidSwitcher(rates.size, choice, { choice = it }, backdrop, Modifier.fillMaxWidth()) { i, _ ->
-                Text("${rates[i]} Hz", fontWeight = FontWeight.Bold)
+            LiquidSwitcher(rates.size, choice, { choice = it }, backdrop, Modifier.fillMaxWidth()) { i, selected ->
+                Text(
+                    "${rates[i]} Hz", fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                )
             }
             val hz = rates[choice]
             val unlock = locked == hz
