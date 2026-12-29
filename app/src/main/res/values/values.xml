@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">FORCE 120HZ</string>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <color name="bg">#0B0E14</color>
+</resources>

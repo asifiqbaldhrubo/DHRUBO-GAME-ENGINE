@@ -1,0 +1,15 @@
+name: Keep signing key
+# GitHub drops a cache not used for 7 days. Reading it keeps updates installable over the old app.
+on:
+  schedule:
+    - cron: '0 3 */3 * *'
+  workflow_dispatch:
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/signing
+          key: force120-signing-key-v1
+          fail-on-cache-miss: true
