@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
         thread { runCatching { Engine.prepare(applicationContext) } }
         setContent {
             MaterialGlassTheme(dark = true) {
-                Surface(color = Color(0xFF05070D)) { Home(link, { link = it }, ::start) }
+                Surface(color = Color(0xFF05070D), contentColor = Color.White) { Home(link, { link = it }, ::start) }
             }
         }
         if (savedInstanceState == null) shared(intent)
