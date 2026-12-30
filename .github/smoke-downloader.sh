@@ -25,6 +25,13 @@ share "$raw/clip.mp4"; sleep 30
 tap "Download MP4" || fail=1; sleep 20
 adb shell ls /sdcard/Movies/Downloader | tee shots/video.txt | grep -q . || fail=1
 adb exec-out screencap -p > shots/done.png
+# A web page, so the engine has to read it and then download from what it read.
+(cd downloader/test && python3 -m http.server 8000 >/dev/null 2>&1 &)
+adb shell rm -rf /sdcard/Movies/Downloader
+share "http://10.0.2.2:8000/page.html"; sleep 40
+adb exec-out screencap -p > shots/page.png
+tap "Download MP4" || tap "Download best" || fail=1; sleep 30
+adb shell ls /sdcard/Movies/Downloader | tee shots/engine.txt | grep -q . || fail=1
 # A real video site, for information only: sites often block test servers.
 share "https://www.youtube.com/watch?v=aqz-KE-bpKQ"; sleep 120
 adb exec-out screencap -p > shots/site.png

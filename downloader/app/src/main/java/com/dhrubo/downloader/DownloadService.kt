@@ -32,6 +32,8 @@ object Job {
     var saved by mutableStateOf<Uri?>(null)
     var mime by mutableStateOf("*/*")
     var finding by mutableStateOf(false)
+    /** The engine's own words when a link could not be read. */
+    var error by mutableStateOf("")
     var found by mutableStateOf<List<Media>>(emptyList())
     /** What the service is to download next. */
     @Volatile var queue: List<Choice> = emptyList()
@@ -49,11 +51,21 @@ object Engine {
             ready = true
         }
         val prefs = c.getSharedPreferences("engine", Context.MODE_PRIVATE)
-        if (System.currentTimeMillis() - prefs.getLong("checked", 0) > 86_400_000L) {
-            runCatching { YoutubeDL.getInstance().updateYoutubeDL(c, YoutubeDL.UpdateChannel.STABLE) }
-                .onSuccess { prefs.edit().putLong("checked", System.currentTimeMillis()).apply() }
-                .onFailure { Log.w("Downloader", "Engine update failed", it) }
-        }
+        if (System.currentTimeMillis() - prefs.getLong("nightly", 0) > 86_400_000L) update(c)
+    }
+
+    /** Sites change often, so take the engine's newest nightly build. */
+    fun update(c: Context) {
+        runCatching { YoutubeDL.getInstance().updateYoutubeDL(c, YoutubeDL.UpdateChannel.NIGHTLY) }
+            .onSuccess { c.getSharedPreferences("engine", Context.MODE_PRIVATE).edit().putLong("nightly", System.currentTimeMillis()).apply() }
+            .onFailure { Log.w("Downloader", "Engine update failed", it) }
+    }
+
+    /** A request that keeps what the engine works out, so the next one is much quicker. */
+    fun request(c: Context, links: List<String>) = YoutubeDLRequest(links).apply {
+        addOption("--cache-dir", File(c.cacheDir, "engine").absolutePath)
+        addOption("--socket-timeout", "20")
+        addOption("--no-playlist")
     }
 }
 
@@ -177,18 +189,24 @@ class DownloadService : Service() {
         }
         choice.url?.let { return listOfNotNull(fetch(it, dir, choice.ext)) }
         Engine.prepare(applicationContext)
-        val request = YoutubeDLRequest(choice.link).apply {
+        // Reusing what was read while looking skips reading the link a second time.
+        fun load(info: File?) = Engine.request(applicationContext, if (info == null) listOf(choice.link) else emptyList()).apply {
+            if (info != null) addOption("--load-info-json", info.absolutePath)
             addOption("-f", choice.format!!)
             addOption("--merge-output-format", "mp4/mkv")
             addOption("--concurrent-fragments", "8")
-            addOption("--no-playlist")
             addOption("--playlist-items", if (choice.entry > 0) "${choice.entry}" else "1")
             addOption("--no-mtime")
             addOption("-o", "${dir.absolutePath}/%(title).60B-%(id).20B.%(ext)s")
         }
-        YoutubeDL.getInstance().execute(request, "job") { percent, _, _ ->
-            if (percent >= 0) { Job.progress = percent / 100f; Job.status = "Downloading ${percent.toInt()}%" }
+        fun execute(info: File?) {
+            YoutubeDL.getInstance().execute(load(info), "job") { percent, _, _ ->
+                if (percent >= 0) { Job.progress = percent / 100f; Job.status = "Downloading ${percent.toInt()}%" }
+            }
         }
+        val info = choice.info?.takeIf { it.exists() }
+        // The saved addresses expire after a while; then read the link again.
+        if (info == null || runCatching { execute(info) }.isFailure) execute(null)
         return dir.listFiles().orEmpty().filter { it.extension.lowercase() in TYPES }
     }
 

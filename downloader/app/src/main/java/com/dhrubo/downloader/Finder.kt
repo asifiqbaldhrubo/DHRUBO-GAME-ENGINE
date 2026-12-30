@@ -7,7 +7,6 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Callable
@@ -24,6 +23,7 @@ data class Choice(
     val link: String = "",
     val format: String? = null,
     val entry: Int = 0,
+    val info: File? = null,
 )
 
 /** One video or photo found at a link. The first choice is the best one. */
@@ -37,7 +37,17 @@ object Finder {
         dir.mkdirs()
         val ext = Uri.parse(link).lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
         if (ext in TYPES) return listOfNotNull(remote(link, ext, dir, 1))
-        return post(link, dir).ifEmpty { engine(c, link) }.ifEmpty { preview(link, dir) }
+        val posted = post(link, dir)
+        if (posted.isNotEmpty()) return posted
+        var found = engine(c, link, dir)
+        // An old engine is the usual reason a site stops working, so update and try once more.
+        if (found.isEmpty() && Job.error.isNotEmpty() && !noVideo() && !Job.error.contains("Canceled", true)) {
+            Engine.update(c)
+            found = engine(c, link, dir)
+        }
+        // A preview picture only stands in for posts that have no video.
+        if (found.isEmpty() && noVideo()) found = preview(link, dir)
+        return found
     }
 
     /** A video or photo that is a plain file on a server. */
@@ -110,25 +120,32 @@ object Finder {
         }
     }.getOrElse { Log.w("Downloader", "Could not read the post", it); emptyList() }
 
-    private fun engine(c: Context, link: String): List<Media> = runCatching {
+    private fun noVideo() = listOf("Unsupported URL", "no video", "No video formats").any { Job.error.contains(it, true) }
+
+    private fun engine(c: Context, link: String, dir: File): List<Media> = runCatching {
+        Job.error = ""
         Engine.prepare(c)
-        val request = YoutubeDLRequest(link).apply {
+        val request = Engine.request(c, listOf(link)).apply {
             addOption("--dump-single-json")
-            addOption("--no-playlist")
             addOption("--playlist-items", "1:20")
         }
-        val info = JSONObject(YoutubeDL.getInstance().execute(request).out)
+        val text = YoutubeDL.getInstance().execute(request, "find").out
+        val saved = File(dir, "info.json").apply { writeText(text) }
+        val info = JSONObject(text)
         val list = info.optJSONArray("entries")
         val entries = if (list == null) listOf(info) else (0 until list.length()).mapNotNull { list.optJSONObject(it) }
-        entries.mapIndexed { i, entry -> media(entry, link, i + 1, if (list == null) 0 else i + 1) }
-    }.getOrElse { Log.w("Downloader", "Engine could not read the link", it); emptyList() }
+        entries.mapIndexed { i, entry ->
+            val media = media(entry, link, i + 1, if (list == null) 0 else i + 1)
+            media.copy(choices = media.choices.map { it.copy(info = saved) })
+        }
+    }.getOrElse { Log.w("Downloader", "Engine could not read the link", it); Job.error = it.message.orEmpty().ifBlank { it.toString() }; emptyList() }
 
     private fun media(info: JSONObject, link: String, number: Int, entry: Int): Media {
         val array = info.optJSONArray("formats")
         val formats = if (array == null) emptyList() else (0 until array.length()).map { array.getJSONObject(it) }
         val sizes = formats.filter { it.optString("vcodec") != "none" && it.optInt("height") > 0 }
             .map { it.optInt("width") to it.optInt("height") }
-            .sortedByDescending { it.second }.distinctBy { it.second }.take(4)
+            .sortedByDescending { it.second }.distinctBy { it.second }.take(6)
         val choices = sizes.map { (w, h) ->
             Choice(
                 "Download MP4 · " + if (w > 0) "$w×$h" else "${h}p", link = link, entry = entry,

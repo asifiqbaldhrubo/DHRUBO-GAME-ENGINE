@@ -1,5 +1,6 @@
 package com.dhrubo.downloader
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -38,6 +39,8 @@ import com.dhrubo.downloader.glass.*
 import com.dhrubo.downloader.theme.MaterialGlassTheme
 import com.dhrubo.downloader.update.Release
 import com.dhrubo.downloader.update.Updater
+import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,13 +91,21 @@ class MainActivity : ComponentActivity() {
         }
         Job.finding = true
         Job.found = emptyList()
+        Job.error = ""
         Job.saved = null
         Job.status = "Looking for video and photos"
         val app = applicationContext
         thread {
             val media = runCatching { Finder.find(app, found) }.getOrDefault(emptyList())
             Job.found = media
-            Job.status = if (media.isEmpty()) "Couldn't find anything. Check the link is public and try again." else ""
+            // The engine's last error line, without its internal tags.
+            val reason = Job.error.lineSequence().lastOrNull { it.startsWith("ERROR") }.orEmpty()
+                .replace(Regex("^ERROR:\\s*(\\[[^\\]]+\\]\\s*)?([\\w-]+:\\s*)?"), "").substringBefore(". ").take(160)
+            Job.status = when {
+                media.isNotEmpty() -> ""
+                reason.isNotEmpty() -> "Couldn't read it: $reason"
+                else -> "Couldn't find anything. Check the link is public and try again."
+            }
             Job.finding = false
         }
     }
@@ -119,6 +130,11 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
     val backdrop = rememberGlassBackdrop()
     val keyboard = LocalFocusManager.current
     var checks by remember { mutableIntStateOf(0) }
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Job.finding) {
+        seconds = 0
+        while (Job.finding) { delay(1000); seconds++ }
+    }
     val shape = RoundedCornerShape(26.dp)
 
     Box(Modifier.fillMaxSize()) {
@@ -167,6 +183,14 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(Job.status, fontWeight = FontWeight.SemiBold)
+                if (Job.finding && seconds >= 3) {
+                    Text("$seconds s. Some videos take up to a minute the first time.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { YoutubeDL.getInstance().destroyProcessById("find") }) { Text("Stop") }
+                }
+                if (!Job.finding && Job.error.isNotEmpty() && Job.found.isEmpty()) TextButton(onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Error", Job.error))
+                }) { Text("Copy error details") }
                 if (Job.busy || Job.finding) {
                     if (Job.progress > 0f) LinearProgressIndicator(progress = { Job.progress }, Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
