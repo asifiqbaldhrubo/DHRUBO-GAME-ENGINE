@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
 private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
     val context = LocalContext.current
     val backdrop = rememberGlassBackdrop()
+    val keyboard = LocalFocusManager.current
     var checks by remember { mutableIntStateOf(0) }
     val shape = RoundedCornerShape(26.dp)
 
@@ -126,7 +128,7 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
                 },
             )
             GlassButton(
-                backdrop, start, Modifier.fillMaxWidth(),
+                backdrop, { keyboard.clearFocus(); start() }, Modifier.fillMaxWidth(),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {

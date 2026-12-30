@@ -51,6 +51,8 @@ object Engine {
 }
 
 private const val AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
+/** Says plainly what this is, so sites answer with the page they give to link previews. */
+private const val PREVIEW_AGENT = "Downloader/1.0 (link preview)"
 private val TYPES = mapOf(
     "mp4" to "video/mp4", "mkv" to "video/x-matroska", "webm" to "video/webm", "mov" to "video/quicktime",
     "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp", "gif" to "image/gif",
@@ -83,6 +85,7 @@ class DownloadService : Service() {
             Job.status = "Getting ready"
             // A link that is already a file needs no engine.
             var files = direct(link, dir)
+            if (files.isEmpty()) files = post(link, dir)
             if (files.isEmpty()) files = engine(link, dir).ifEmpty { preview(link, dir) }
             check(files.isNotEmpty()) { "Nothing to download at that link" }
             Job.status = "Saving"
@@ -117,23 +120,18 @@ class DownloadService : Service() {
         return dir.listFiles().orEmpty().filter { it.extension.lowercase() in TYPES }
     }
 
-    private fun open(link: String) = (URL(link).openConnection() as HttpURLConnection).apply {
+    private fun open(link: String, agent: String = AGENT) = (URL(link).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
         readTimeout = 30_000
-        setRequestProperty("User-Agent", AGENT)
+        setRequestProperty("User-Agent", agent)
     }
 
-    private fun direct(link: String, dir: File): List<File> {
-        val ext = Uri.parse(link).lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
-        return if (ext in TYPES) listOfNotNull(runCatching { fetch(link, dir, ext) }.getOrNull()) else emptyList()
-    }
-
-    /** For photo posts: the picture or video a public page offers as its preview. */
-    private fun preview(link: String, dir: File): List<File> {
-        val c = open(link)
-        val page = try {
-            c.inputStream.bufferedReader().use { r ->
-                val buffer = CharArray(400_000)
+    /** A page's final address and its text. */
+    private fun read(link: String): Pair<String, String> {
+        val c = open(link, PREVIEW_AGENT)
+        try {
+            val text = c.inputStream.bufferedReader().use { r ->
+                val buffer = CharArray(1_000_000)
                 var length = 0
                 while (length < buffer.size) {
                     val n = r.read(buffer, length, buffer.size - length)
@@ -142,9 +140,35 @@ class DownloadService : Service() {
                 }
                 String(buffer, 0, length)
             }
+            return c.url.toString() to text
         } finally {
             c.disconnect()
         }
+    }
+
+    /** Posts the engine cannot read: every video and photo on the post's public embed page. */
+    private fun post(link: String, dir: File): List<File> = runCatching {
+        val host = Uri.parse(link).host.orEmpty().removePrefix("www.")
+        if (host != "threads.com" && host != "threads.net") return emptyList()
+        val address = read(link).first.substringBefore('?').trimEnd('/').removeSuffix("/embed")
+        if (!address.contains("/post/")) return emptyList()
+        val page = read("$address/embed").second
+        val videos = Regex("<source[^>]*src=\"([^\"]+)\"").findAll(page).map { it.groupValues[1] to "mp4" }
+        // Post pictures only: not the profile picture (type -19) or small icons.
+        val photos = Regex("<img[^>]*src=\"([^\"]+)\"").findAll(page).map { it.groupValues[1] }
+            .filter { Regex("/t51\\.\\d+-15/").containsMatchIn(it) }.map { it to "jpg" }
+        val media = (videos + photos).map { it.first.replace("&amp;", "&") to it.second }.distinct().take(20).toList()
+        media.mapNotNull { (address, type) -> fetch(address, dir, type) }
+    }.getOrElse { Log.w("Downloader", "Could not read the post", it); emptyList() }
+
+    private fun direct(link: String, dir: File): List<File> {
+        val ext = Uri.parse(link).lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        return if (ext in TYPES) listOfNotNull(runCatching { fetch(link, dir, ext) }.getOrNull()) else emptyList()
+    }
+
+    /** For photo posts: the picture or video a public page offers as its preview. */
+    private fun preview(link: String, dir: File): List<File> {
+        val page = read(link).second
         val tags = Regex("<meta[^>]+>").findAll(page).map { it.value }.toList()
         fun meta(name: String) = tags.firstOrNull { it.contains("\"$name\"") }
             ?.let { Regex("content=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
@@ -160,7 +184,7 @@ class DownloadService : Service() {
             val type = c.contentType.orEmpty().substringBefore(';')
             if (type.startsWith("text/html")) return null
             val ext = TYPES.entries.firstOrNull { it.value == type }?.key ?: fallback
-            val file = File(dir, "download-${System.currentTimeMillis()}.$ext")
+            val file = File(dir, "download-${System.nanoTime()}.$ext")
             val total = c.contentLengthLong
             c.inputStream.use { input ->
                 file.outputStream().use { out ->
