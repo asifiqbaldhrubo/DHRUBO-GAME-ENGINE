@@ -9,10 +9,20 @@ share() { adb shell am start -W -n $pkg/.MainActivity -a android.intent.action.S
 adb shell am start -W -n $pkg/.MainActivity
 sleep 30
 adb exec-out screencap -p > shots/home.png
+tap() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+  set -- $(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -F "text=\"$1" | head -1 \
+    | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
+  [ $# -eq 4 ] || return 1
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
 fail=0
 share "$raw/photo.jpg"; sleep 15
+adb exec-out screencap -p > shots/options.png
+tap "Download JPEG" || fail=1; sleep 10
 adb shell ls /sdcard/Pictures/Downloader | tee shots/photo.txt | grep -q . || fail=1
-share "$raw/clip.mp4"; sleep 40
+share "$raw/clip.mp4"; sleep 30
+tap "Download MP4" || fail=1; sleep 20
 adb shell ls /sdcard/Movies/Downloader | tee shots/video.txt | grep -q . || fail=1
 adb exec-out screencap -p > shots/done.png
 # A real video site, for information only: sites often block test servers.

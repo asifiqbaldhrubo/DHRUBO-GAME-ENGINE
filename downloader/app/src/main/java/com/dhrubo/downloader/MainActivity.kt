@@ -1,6 +1,7 @@
 package com.dhrubo.downloader
 
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -19,7 +21,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,22 +75,42 @@ class MainActivity : ComponentActivity() {
         start()
     }
 
+    /** Looks up what the link holds, then shows a button for each choice. */
     private fun start() {
         val found = Regex("https?://\\S+").find(link)?.value
         if (found == null) {
             Toast.makeText(this, "Paste a link first", Toast.LENGTH_SHORT).show()
             return
         }
-        if (Job.busy) {
-            Toast.makeText(this, "Wait for this download to finish", Toast.LENGTH_SHORT).show()
+        if (Job.busy || Job.finding) {
+            Toast.makeText(this, "Wait for this one to finish", Toast.LENGTH_SHORT).show()
             return
         }
-        Job.busy = true
-        Job.progress = 0f
+        Job.finding = true
+        Job.found = emptyList()
         Job.saved = null
-        Job.status = "Getting ready"
-        startForegroundService(Intent(this, DownloadService::class.java).putExtra("link", found))
+        Job.status = "Looking for video and photos"
+        val app = applicationContext
+        thread {
+            val media = runCatching { Finder.find(app, found) }.getOrDefault(emptyList())
+            Job.found = media
+            Job.status = if (media.isEmpty()) "Couldn't find anything. Check the link is public and try again." else ""
+            Job.finding = false
+        }
     }
+}
+
+private fun save(context: Context, choices: List<Choice>) {
+    if (Job.busy) {
+        Toast.makeText(context, "Wait for this download to finish", Toast.LENGTH_SHORT).show()
+        return
+    }
+    Job.busy = true
+    Job.saved = null
+    Job.progress = 0f
+    Job.status = "Getting ready"
+    Job.queue = choices
+    context.startForegroundService(Intent(context, DownloadService::class.java))
 }
 
 @Composable
@@ -133,7 +158,7 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(if (Job.busy) "Downloading" else "Download", fontWeight = FontWeight.Bold)
+                    Text(if (Job.finding) "Looking" else "Get video and photos", fontWeight = FontWeight.Bold)
                 }
             }
             if (Job.status.isNotEmpty()) Column(
@@ -142,7 +167,7 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(Job.status, fontWeight = FontWeight.SemiBold)
-                if (Job.busy) {
+                if (Job.busy || Job.finding) {
                     if (Job.progress > 0f) LinearProgressIndicator(progress = { Job.progress }, Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
@@ -153,6 +178,25 @@ private fun Home(link: String, change: (String) -> Unit, start: () -> Unit) {
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                         }
                     }) { Text("Open") }
+                }
+            }
+            if (Job.found.size > 1) Button(onClick = { save(context, Job.found.map { it.choices.first() }) }, Modifier.fillMaxWidth()) {
+                Text("Download all ${Job.found.size}")
+            }
+            Job.found.forEach { media ->
+                Column(
+                    Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.07f), shape)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), shape).padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(media.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    media.thumb?.let {
+                        Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+                    }
+                    media.choices.forEach { choice ->
+                        OutlinedButton(onClick = { save(context, listOf(choice)) }, Modifier.fillMaxWidth()) { Text(choice.label) }
+                    }
                 }
             }
             Text(

@@ -4,6 +4,8 @@ import android.app.*
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Environment
@@ -20,6 +22,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 /** What the screen shows. */
 object Job {
@@ -28,6 +31,10 @@ object Job {
     var status by mutableStateOf("")
     var saved by mutableStateOf<Uri?>(null)
     var mime by mutableStateOf("*/*")
+    var finding by mutableStateOf(false)
+    var found by mutableStateOf<List<Media>>(emptyList())
+    /** What the service is to download next. */
+    @Volatile var queue: List<Choice> = emptyList()
 }
 
 object Engine {
@@ -50,14 +57,68 @@ object Engine {
     }
 }
 
-private const val AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
+internal const val AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
 /** Says plainly what this is, so sites answer with the page they give to link previews. */
-private const val PREVIEW_AGENT = "Downloader/1.0 (link preview)"
-private val TYPES = mapOf(
+internal const val PREVIEW_AGENT = "Downloader/1.0 (link preview)"
+internal val TYPES = mapOf(
     "mp4" to "video/mp4", "mkv" to "video/x-matroska", "webm" to "video/webm", "mov" to "video/quicktime",
     "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp", "gif" to "image/gif",
     "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "opus" to "audio/ogg",
 )
+
+internal fun open(link: String, agent: String = AGENT) = (URL(link).openConnection() as HttpURLConnection).apply {
+    connectTimeout = 15_000
+    readTimeout = 30_000
+    setRequestProperty("User-Agent", agent)
+}
+
+/** A page's final address and its text. */
+internal fun read(link: String): Pair<String, String> {
+    val c = open(link, PREVIEW_AGENT)
+    try {
+        val text = c.inputStream.bufferedReader().use { r ->
+            val buffer = CharArray(1_000_000)
+            var length = 0
+            while (length < buffer.size) {
+                val n = r.read(buffer, length, buffer.size - length)
+                if (n < 0) break
+                length += n
+            }
+            String(buffer, 0, length)
+        }
+        return c.url.toString() to text
+    } finally {
+        c.disconnect()
+    }
+}
+
+internal fun fetch(link: String, dir: File, fallback: String): File? {
+    val c = open(link)
+    try {
+        val type = c.contentType.orEmpty().substringBefore(';')
+        if (type.startsWith("text/html")) return null
+        val ext = TYPES.entries.firstOrNull { it.value == type }?.key ?: fallback
+        val file = File(dir, "download-${System.nanoTime()}.$ext")
+        val total = c.contentLengthLong
+        c.inputStream.use { input ->
+            file.outputStream().use { out ->
+                val buffer = ByteArray(128 * 1024)
+                var done = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    done += n
+                    if (total > 0) { Job.progress = done.toFloat() / total; Job.status = "Downloading ${(Job.progress * 100).toInt()}%" }
+                }
+                check(total <= 0 || done == total) { "Cut off" }
+            }
+        }
+        return file
+    } finally {
+        c.disconnect()
+    }
+}
 
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -72,138 +133,63 @@ class DownloadService : Service() {
                 .setContentTitle("Downloading").setContentIntent(open).build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
-        val link = intent?.getStringExtra("link")
-        if (link != null) thread { run(link); stopSelf() } else stopSelf()
+        val choices = Job.queue
+        Job.queue = emptyList()
+        if (choices.isNotEmpty()) thread { run(choices); stopSelf() } else stopSelf()
         return START_NOT_STICKY
     }
 
-    private fun run(link: String) {
+    private fun run(choices: List<Choice>) {
         val dir = File(cacheDir, "job")
-        dir.deleteRecursively()
-        dir.mkdirs()
+        var saved = 0
         try {
-            Job.status = "Getting ready"
-            // A link that is already a file needs no engine.
-            var files = direct(link, dir)
-            if (files.isEmpty()) files = post(link, dir)
-            if (files.isEmpty()) files = engine(link, dir).ifEmpty { preview(link, dir) }
-            check(files.isNotEmpty()) { "Nothing to download at that link" }
-            Job.status = "Saving"
-            files.forEach(::publish)
-            Job.status = if (files.size == 1) "Saved to your gallery" else "Saved ${files.size} files to your gallery"
-        } catch (e: Exception) {
-            Log.w("Downloader", "Failed", e)
-            Job.status = "Couldn't download it. Check the link is public and try again."
+            for ((index, choice) in choices.withIndex()) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                Job.progress = 0f
+                Job.status = if (choices.size > 1) "Saving ${index + 1} of ${choices.size}" else "Getting ready"
+                runCatching { get(choice, dir).forEach { publish(it); saved++ } }
+                    .onFailure { Log.w("Downloader", "Failed", it) }
+            }
+            Job.status = when {
+                saved == 0 -> "Couldn't download it. Check your connection and try again."
+                saved < choices.size -> "Saved $saved of ${choices.size} files. Try the others again."
+                saved == 1 -> "Saved to your gallery"
+                else -> "Saved $saved files to your gallery"
+            }
         } finally {
             dir.deleteRecursively()
             Job.busy = false
         }
     }
 
-    private fun engine(link: String, dir: File): List<File> {
-        runCatching {
-            Engine.prepare(applicationContext)
-            val request = YoutubeDLRequest(link).apply {
-                // Best picture and best sound, joined on the phone.
-                addOption("-f", "bv*+ba/b")
-                addOption("--merge-output-format", "mp4/mkv")
-                addOption("--concurrent-fragments", "8")
-                addOption("--no-playlist")
-                addOption("--playlist-items", "1:20")
-                addOption("--no-mtime")
-                addOption("-o", "${dir.absolutePath}/%(title).60B-%(id).20B.%(ext)s")
+    private fun get(choice: Choice, dir: File): List<File> {
+        val cached = choice.file
+        if (cached != null) {
+            val file = File(dir, "download-${System.nanoTime()}.${if (choice.maxSide > 0) "jpg" else cached.extension}")
+            if (choice.maxSide == 0) cached.copyTo(file) else {
+                val full = BitmapFactory.decodeFile(cached.path)
+                val scale = choice.maxSide.toFloat() / maxOf(full.width, full.height)
+                val small = Bitmap.createScaledBitmap(full, (full.width * scale).roundToInt(), (full.height * scale).roundToInt(), true)
+                file.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             }
-            YoutubeDL.getInstance().execute(request, "job") { percent, _, _ ->
-                if (percent >= 0) { Job.progress = percent / 100f; Job.status = "Downloading ${percent.toInt()}%" }
-            }
-        }.onFailure { Log.w("Downloader", "Engine could not read the link", it) }
+            return listOf(file)
+        }
+        choice.url?.let { return listOfNotNull(fetch(it, dir, choice.ext)) }
+        Engine.prepare(applicationContext)
+        val request = YoutubeDLRequest(choice.link).apply {
+            addOption("-f", choice.format!!)
+            addOption("--merge-output-format", "mp4/mkv")
+            addOption("--concurrent-fragments", "8")
+            addOption("--no-playlist")
+            addOption("--playlist-items", if (choice.entry > 0) "${choice.entry}" else "1")
+            addOption("--no-mtime")
+            addOption("-o", "${dir.absolutePath}/%(title).60B-%(id).20B.%(ext)s")
+        }
+        YoutubeDL.getInstance().execute(request, "job") { percent, _, _ ->
+            if (percent >= 0) { Job.progress = percent / 100f; Job.status = "Downloading ${percent.toInt()}%" }
+        }
         return dir.listFiles().orEmpty().filter { it.extension.lowercase() in TYPES }
-    }
-
-    private fun open(link: String, agent: String = AGENT) = (URL(link).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        setRequestProperty("User-Agent", agent)
-    }
-
-    /** A page's final address and its text. */
-    private fun read(link: String): Pair<String, String> {
-        val c = open(link, PREVIEW_AGENT)
-        try {
-            val text = c.inputStream.bufferedReader().use { r ->
-                val buffer = CharArray(1_000_000)
-                var length = 0
-                while (length < buffer.size) {
-                    val n = r.read(buffer, length, buffer.size - length)
-                    if (n < 0) break
-                    length += n
-                }
-                String(buffer, 0, length)
-            }
-            return c.url.toString() to text
-        } finally {
-            c.disconnect()
-        }
-    }
-
-    /** Posts the engine cannot read: every video and photo on the post's public embed page. */
-    private fun post(link: String, dir: File): List<File> = runCatching {
-        val host = Uri.parse(link).host.orEmpty().removePrefix("www.")
-        if (host != "threads.com" && host != "threads.net") return emptyList()
-        val address = read(link).first.substringBefore('?').trimEnd('/').removeSuffix("/embed")
-        if (!address.contains("/post/")) return emptyList()
-        val page = read("$address/embed").second
-        val videos = Regex("<source[^>]*src=\"([^\"]+)\"").findAll(page).map { it.groupValues[1] to "mp4" }
-        // Post pictures only: not the profile picture (type -19) or small icons.
-        val photos = Regex("<img[^>]*src=\"([^\"]+)\"").findAll(page).map { it.groupValues[1] }
-            .filter { Regex("/t51\\.\\d+-15/").containsMatchIn(it) }.map { it to "jpg" }
-        val media = (videos + photos).map { it.first.replace("&amp;", "&") to it.second }.distinct().take(20).toList()
-        media.mapNotNull { (address, type) -> fetch(address, dir, type) }
-    }.getOrElse { Log.w("Downloader", "Could not read the post", it); emptyList() }
-
-    private fun direct(link: String, dir: File): List<File> {
-        val ext = Uri.parse(link).lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
-        return if (ext in TYPES) listOfNotNull(runCatching { fetch(link, dir, ext) }.getOrNull()) else emptyList()
-    }
-
-    /** For photo posts: the picture or video a public page offers as its preview. */
-    private fun preview(link: String, dir: File): List<File> {
-        val page = read(link).second
-        val tags = Regex("<meta[^>]+>").findAll(page).map { it.value }.toList()
-        fun meta(name: String) = tags.firstOrNull { it.contains("\"$name\"") }
-            ?.let { Regex("content=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
-            ?.replace("&amp;", "&")?.takeIf { it.startsWith("http") }
-        val video = meta("og:video")
-        val media = video ?: meta("og:image") ?: return emptyList()
-        return listOfNotNull(fetch(media, dir, if (video != null) "mp4" else "jpg"))
-    }
-
-    private fun fetch(link: String, dir: File, fallback: String): File? {
-        val c = open(link)
-        try {
-            val type = c.contentType.orEmpty().substringBefore(';')
-            if (type.startsWith("text/html")) return null
-            val ext = TYPES.entries.firstOrNull { it.value == type }?.key ?: fallback
-            val file = File(dir, "download-${System.nanoTime()}.$ext")
-            val total = c.contentLengthLong
-            c.inputStream.use { input ->
-                file.outputStream().use { out ->
-                    val buffer = ByteArray(128 * 1024)
-                    var done = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        done += n
-                        if (total > 0) { Job.progress = done.toFloat() / total; Job.status = "Downloading ${(Job.progress * 100).toInt()}%" }
-                    }
-                    check(total <= 0 || done == total) { "Cut off" }
-                }
-            }
-            return file
-        } finally {
-            c.disconnect()
-        }
     }
 
     private fun publish(file: File) {
