@@ -1,0 +1,27 @@
+--------- beginning of main
+12-30 04:17:56.854  2388  2684 W Downloader: Engine could not read the link
+12-30 04:17:56.854  2388  2684 W Downloader: com.yausername.youtubedl_android.YoutubeDLException: WARNING: [youtube] aqz-KE-bpKQ: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)
+12-30 04:17:56.854  2388  2684 W Downloader: WARNING: [youtube] No title found in player responses; falling back to title from initial data. Other metadata may also be missing
+12-30 04:17:56.854  2388  2684 W Downloader: ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
+12-30 04:17:56.854  2388  2684 W Downloader: 
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.executeImpl(YoutubeDL.kt:253)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.execute(YoutubeDL.kt:162)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.execute$default(YoutubeDL.kt:157)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.dhrubo.downloader.Finder.engine(Finder.kt:132)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.dhrubo.downloader.Finder.find(Finder.kt:42)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.dhrubo.downloader.MainActivity.start$lambda$0(MainActivity.kt:99)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at com.dhrubo.downloader.MainActivity$$ExternalSyntheticLambda5.invoke(D8$$SyntheticClass:0)
+12-30 04:17:56.854  2388  2684 W Downloader: 	at kotlin.concurrent.ThreadsKt$thread$thread$1.run(Thread.kt:32)
+12-30 04:18:03.880  2388  2684 W Downloader: Engine could not read the link
+12-30 04:18:03.880  2388  2684 W Downloader: com.yausername.youtubedl_android.YoutubeDLException: WARNING: [youtube] aqz-KE-bpKQ: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)
+12-30 04:18:03.880  2388  2684 W Downloader: WARNING: [youtube] No title found in player responses; falling back to title from initial data. Other metadata may also be missing
+12-30 04:18:03.880  2388  2684 W Downloader: ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
+12-30 04:18:03.880  2388  2684 W Downloader: 
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.executeImpl(YoutubeDL.kt:253)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.execute(YoutubeDL.kt:162)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.yausername.youtubedl_android.YoutubeDL.execute$default(YoutubeDL.kt:157)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.dhrubo.downloader.Finder.engine(Finder.kt:132)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.dhrubo.downloader.Finder.find(Finder.kt:46)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.dhrubo.downloader.MainActivity.start$lambda$0(MainActivity.kt:99)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at com.dhrubo.downloader.MainActivity$$ExternalSyntheticLambda5.invoke(D8$$SyntheticClass:0)
+12-30 04:18:03.880  2388  2684 W Downloader: 	at kotlin.concurrent.ThreadsKt$thread$thread$1.run(Thread.kt:32)
