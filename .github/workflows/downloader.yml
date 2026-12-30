@@ -25,6 +25,13 @@ jobs:
           [ -f ~/signing/app.keystore ] || keytool -genkeypair -keystore ~/signing/app.keystore \
             -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Downloader"
+      # Replaces the old engine packed inside the library with today's newest one.
+      - name: Pack the newest download engine
+        run: |
+          mkdir -p downloader/app/src/main/res/raw
+          curl -fsSL -o downloader/app/src/main/res/raw/ytdlp \
+            https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp
+          python3 -c "import zipfile; print(zipfile.ZipFile('downloader/app/src/main/res/raw/ytdlp').read('yt_dlp/version.py').decode())"
       - run: gradle -p downloader assembleRelease
         env:
           KEYSTORE: /home/runner/signing/app.keystore

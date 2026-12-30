@@ -38,4 +38,6 @@ adb exec-out screencap -p > shots/site.png
 adb logcat -d -s Downloader:* > shots/log.txt
 adb logcat -d -b crash > shots/crash.txt
 grep -q $pkg shots/crash.txt && fail=1
+# The packed engine must be the fresh one, not the library's old copy.
+grep -q "older than 90 days" shots/log.txt && fail=1
 exit $fail

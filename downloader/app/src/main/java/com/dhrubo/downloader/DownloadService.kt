@@ -46,6 +46,13 @@ object Engine {
     @Synchronized
     fun prepare(c: Context) {
         if (!ready) {
+            // The engine is copied out only when missing, so clear the old copy after an app update.
+            val installed = c.getSharedPreferences("engine", Context.MODE_PRIVATE)
+            if (installed.getInt("app", 0) != BuildConfig.VERSION_CODE) {
+                File(c.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
+                c.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE).edit().clear().apply()
+                installed.edit().putInt("app", BuildConfig.VERSION_CODE).apply()
+            }
             YoutubeDL.getInstance().init(c)
             FFmpeg.getInstance().init(c)
             ready = true
