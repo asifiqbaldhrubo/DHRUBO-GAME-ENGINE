@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ FORCE 120HZ &nbsp;·&nbsp; ⬇️ Downloader
+<img src="docs/banner.svg" width="100%" alt="FORCE 120HZ and Downloader">
 
 **Two liquid-glass Android apps, built with Kotlin and Jetpack Compose.**
 
