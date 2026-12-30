@@ -103,12 +103,17 @@ object Rate {
     private fun gameRate(c: Context, hz: Int) {
         if (!prefs(c).contains("cap")) prefs(c).edit().putString("cap", Shell.run("getprop $CAP")).commit()
         Shell.run("setprop $CAP true")
-        games(c).forEach {
-            // Android keeps an FPS value per game mode, so set it for the mode the game will run in.
-            Shell.run("cmd game mode performance $it")
-            Shell.run("cmd game set --fps $hz $it")
-            Shell.run("cmd game set --mode performance --fps $hz $it")
+        // vivo's own target for games. Only touched when the phone already has it, and restored on unlock.
+        if (read("system", "gamewatch_game_target_fps").matches(Regex("-?[0-9]+"))) {
+            put(c, "rate", "system", "gamewatch_game_target_fps", "$hz")
         }
+        val log = games(c).joinToString("\n") {
+            // Not every game has a performance mode. Every game takes an FPS value in custom mode.
+            val set = Shell.run("cmd game set --fps $hz $it 2>&1")
+            val mode = Shell.run("cmd game mode custom $it 2>&1")
+            "$it: $set | $mode"
+        }
+        prefs(c).edit().putString("gamelog", log).commit()
     }
 
     private fun resetGameRate(c: Context) {
@@ -116,7 +121,7 @@ object Rate {
         Shell.run("setprop $CAP ${if (old == "true") "true" else "false"}")
         games(c).forEach {
             Shell.run("cmd game reset $it")
-            if (boosted(c)) Shell.run("cmd game mode performance $it")
+            Shell.run("cmd game mode ${if (boosted(c)) "performance" else "standard"} $it")
         }
         prefs(c).edit().remove("cap").commit()
     }
@@ -156,6 +161,8 @@ object Rate {
             appendLine(Shell.run("settings list $ns | grep -i -E 'refresh|fps|frame|game'"))
         }
         appendLine("Cap lifted: " + Shell.run("getprop $CAP"))
+        appendLine("Last turn on:")
+        appendLine(prefs(c).getString("gamelog", "never"))
         games(c).forEach {
             appendLine("[$it]")
             appendLine(Shell.run("cmd game list-modes $it"))
